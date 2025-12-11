@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Каталог товаров — админ-панель</title>
+    <link rel="stylesheet" href="style.css">
+    <!-- Chart.js для графиков -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+
+<header>
+    <h1>Каталог товаров</h1>
+    <p>Административная панель управления товарами с аналитикой</p>
+</header>
+
+<main>
+
+<!-- Авторизация -->
+<section class="card">
+    <h2>Вход в систему</h2>
+    <p class="muted">Для управления товарами необходимо выполнить вход.</p>
+
+    <div id="auth-status" class="auth-status">
+        Статус: <span id="authStatusText">не авторизован</span>
+    </div>
+
+    <form id="loginForm" class="form" onsubmit="login(event)">
+        <div class="form-row">
+            <label>E-mail</label>
+            <input type="email" id="loginEmail" required placeholder="admin@example.com">
+        </div>
+        <div class="form-row">
+            <label>Пароль</label>
+            <input type="password" id="loginPassword" required>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Войти</button>
+            <button type="button" class="btn btn-secondary" onclick="register(event)">Регистрация</button>
+        </div>
+
+        <p id="authMessage" class="message"></p>
+    </form>
+
+    <div id="logoutBlock" class="logout-block" style="display:none;">
+        <button class="btn btn-secondary" onclick="logout()">Выйти</button>
+    </div>
+</section>
+
+<!-- Управление товарами -->
+<section class="card">
+    <h2>Управление товарами</h2>
+    <p class="muted" id="productAdminHint">Войдите, чтобы управлять товарами.</p>
+
+    <div id="productAdminContent" style="display:none;">
+
+        <h3>Список товаров</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th onclick="sortTable('id')">ID ▲▼</th>
+                    <th onclick="sortTable('product_name')">Название ▲▼</th>
+                    <th onclick="sortTable('category_name')">Категория ▲▼</th>
+                    <th onclick="sortTable('base_price')">Цена ▲▼</th>
+                    <th>Действия</th>
+                </tr>
+            </thead>
+            <tbody id="productsTableBody"></tbody>
+        </table>
+
+        <h3>Добавить товар</h3>
+        <form onsubmit="createProduct(event)" class="form">
+            <div class="form-row">
+                <label>Название товара</label>
+                <input type="text" id="newProductName" required>
+            </div>
+
+            <div class="form-row">
+                <label>Категория</label>
+                <input type="text" id="newProductCategory" required>
+            </div>
+
+            <div class="form-row">
+                <label>Цена</label>
+                <input type="number" id="newProductPrice" required step="0.01" min="0">
+            </div>
+
+            <button type="submit" class="btn btn-primary">Добавить</button>
+            <p id="createProductMessage" class="message"></p>
+        </form>
+
+        <h3>Редактировать товар</h3>
+        <form onsubmit="updateProduct(event)" class="form">
+            <div class="form-row">
+                <label>ID</label>
+                <input type="number" id="editProductId" readonly>
+            </div>
+
+            <div class="form-row">
+                <label>Название</label>
+                <input type="text" id="editProductName">
+            </div>
+
+            <div class="form-row">
+                <label>Категория</label>
+                <input type="text" id="editProductCategory">
+            </div>
+
+            <div class="form-row">
+                <label>Цена</label>
+                <input type="number" id="editProductPrice" step="0.01">
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Сохранить</button>
+                <button type="button" class="btn btn-secondary" onclick="clearEditForm()">Очистить</button>
+            </div>
+
+            <p id="editProductMessage" class="message"></p>
+        </form>
+    </div>
+</section>
+
+<!-- Аналитика по товарам -->
+<section class="card">
+    <h2>Аналитика по каталогу товаров</h2>
+    <p class="muted">Графики строятся на основе текущего состояния таблицы товаров.</p>
+
+    <div class="charts-grid">
+        <div class="chart-block">
+            <h3>Количество товаров по категориям</h3>
+            <canvas id="chartProductsPerCategory"></canvas>
+        </div>
+        <div class="chart-block">
+            <h3>Средняя цена по категориям</h3>
+            <canvas id="chartAvgPricePerCategory"></canvas>
+        </div>
+        <div class="chart-block">
+            <h3>Распределение товаров по ценовым диапазонам</h3>
+            <canvas id="chartPriceDistribution"></canvas>
+        </div>
+    </div>
+</section>
+
+</main>
+
+<script>
+const API_BASE = "http://127.0.0.1:8000";
+let authToken = null;
+let products = [];
+let currentSort = { field: null, asc: true };
+
+// графики Chart.js
+let chartPerCategory = null;
+let chartAvgPrice = null;
+let chartPriceDist = null;
+
+// --------------- Авторизация -----------------
+
+async function login(event) {
+    event.preventDefault();
+    const email = loginEmail.value.trim();
+    const password = loginPassword.value;
+
+    const res = await fetch(API_BASE + "/api/login", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({email, password})
+    });
+
+    if (!res.ok) {
+        authMessage.textContent = "Неверный email или пароль";
+        authMessage.classList.add("error");
+        return;
+    }
+
+    const data = await res.json();
+    authToken = data.token;
+    localStorage.setItem("authToken", authToken);
+    authMessage.textContent = "";
+    authMessage.classList.remove("error", "success");
+
+    updateAuthUI();
+}
+
+async function register(event) {
+    event.preventDefault();
+
+    const email = loginEmail.value.trim();
+    const password = loginPassword.value;
+
+    const res = await fetch(API_BASE + "/api/register", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({email, password})
+    });
+
+    if (!res.ok) {
+        authMessage.textContent = "Ошибка регистрации";
+        authMessage.classList.add("error");
+        return;
+    }
+
+    authMessage.textContent = "Регистрация выполнена, теперь вход...";
+    authMessage.classList.remove("error");
+    authMessage.classList.add("success");
+
+    // автоматически логиним
+    login(event);
+}
+
+function logout() {
+    authToken = null;
+    localStorage.removeItem("authToken");
+    updateAuthUI();
+}
+
+function updateAuthUI() {
+    const isAuth = !!authToken;
+
+    document.getElementById("authStatusText").textContent = isAuth ? "авторизован" : "не авторизован";
+    loginForm.style.display = isAuth ? "none" : "block";
+    logoutBlock.style.display = isAuth ? "block" : "none";
+    productAdminContent.style.display = isAuth ? "block" : "none";
+    productAdminHint.style.display = isAuth ? "none" : "block";
+
+    if (isAuth) loadProducts();
+}
+
+// --------------- CRUD товаров -----------------
+
+async function loadProducts() {
+    const res = await fetch(API_BASE + "/api/products");
+    products = await res.json();
+    renderProducts(products);
+    updateCharts();
+}
+
+function renderProducts(list) {
+    const tbody = document.getElementById("productsTableBody");
+    tbody.innerHTML = "";
+
+    list.forEach(p => {
+        tbody.innerHTML += `
+            <tr>
+                <td>${p.id}</td>
+                <td>${p.product_name}</td>
+                <td>${p.category_name}</td>
+                <td>${p.base_price}</td>
+                <td>
+                    <button class="btn btn-small" onclick="fillEdit(${p.id})">Редактировать</button>
+                    <button class="btn btn-small btn-danger" onclick="deleteProduct(${p.id})">Удалить</button>
+                </td>
+            </tr>
+        `;
+    });
+}
+
+async function createProduct(event) {
+    event.preventDefault();
+
+    const body = {
+        product_name: newProductName.value.trim(),
+        category_name: newProductCategory.value.trim(),
+        base_price: parseFloat(newProductPrice.value)
+    };
+
+    const res = await fetch(API_BASE + "/api/products", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "X-Auth-Token": authToken
+        },
+        body: JSON.stringify(body)
+    });
+
+    if (!res.ok) {
+        createProductMessage.textContent = "Ошибка добавления";
+        createProductMessage.classList.add("error");
+        return;
+    }
+
+    createProductMessage.textContent = "Товар добавлен";
+    createProductMessage.classList.remove("error");
+    createProductMessage.classList.add("success");
+
+    newProductName.value = "";
+    newProductCategory.value = "";
+    newProductPrice.value = "";
+
+    loadProducts();
+}
+
+function fillEdit(id) {
+    const p = products.find(x => x.id === id);
+    editProductId.value = p.id;
+    editProductName.value = p.product_name;
+    editProductCategory.value = p.category_name;
+    editProductPrice.value = p.base_price;
+}
+
+function clearEditForm() {
+    editProductId.value = "";
+    editProductName.value = "";
+    editProductCategory.value = "";
+    editProductPrice.value = "";
+    editProductMessage.textContent = "";
+    editProductMessage.classList.remove("error", "success");
+}
+
+async function updateProduct(event) {
+    event.preventDefault();
+
+    const id = editProductId.value;
+    if (!id) {
+        editProductMessage.textContent = "Сначала выберите товар";
+        editProductMessage.classList.add("error");
+        return;
+    }
+
+    const body = {
+        product_name: editProductName.value || null,
+        category_name: editProductCategory.value || null,
+        base_price: editProductPrice.value ? parseFloat(editProductPrice.value) : null
+    };
+
+    const res = await fetch(API_BASE + `/api/products/${id}`, {
+        method: "PUT",
+        headers: {
+            "Content-Type": "application/json",
+            "X-Auth-Token": authToken
+        },
+        body: JSON.stringify(body)
+    });
+
+    if (!res.ok) {
+        editProductMessage.textContent = "Ошибка сохранения";
+        editProductMessage.classList.add("error");
+        return;
+    }
+
+    editProductMessage.textContent = "Сохранено";
+    editProductMessage.classList.remove("error");
+    editProductMessage.classList.add("success");
+
+    loadProducts();
+}
+
+async function deleteProduct(id) {
+    if (!confirm("Удалить товар?")) return;
+
+    const res = await fetch(API_BASE + `/api/products/${id}`, {
+        method: "DELETE",
+        headers: {"X-Auth-Token": authToken}
+    });
+
+    if (!res.ok) {
+        alert("Ошибка удаления");
+        return;
+    }
+
+    loadProducts();
+}
+
+// --------------- Сортировка -----------------
+
+function sortTable(field) {
+    if (currentSort.field === field) {
+        currentSort.asc = !currentSort.asc;
+    } else {
+        currentSort.field = field;
+        currentSort.asc = true;
+    }
+
+    products.sort((a, b) => {
+        let v1 = a[field];
+        let v2 = b[field];
+        if (typeof v1 === "string") v1 = v1.toLowerCase();
+        if (typeof v2 === "string") v2 = v2.toLowerCase();
+        if (v1 === v2) return 0;
+        return currentSort.asc ? (v1 > v2 ? 1 : -1) : (v1 < v2 ? 1 : -1);
+    });
+
+    renderProducts(products);
+    updateCharts();
+}
+
+// --------------- Аналитика по товарам -----------------
+
+function updateCharts() {
+    // если товаров нет — чистим и выходим
+    if (!products || products.length === 0) {
+        destroyCharts();
+        return;
+    }
+
+    // 1) Количество товаров по категориям
+    const countByCat = {};
+    const sumByCat = {};
+    products.forEach(p => {
+        const cat = p.category_name || "Без категории";
+        countByCat[cat] = (countByCat[cat] || 0) + 1;
+        sumByCat[cat] = (sumByCat[cat] || 0) + Number(p.base_price);
+    });
+
+    const catLabels = Object.keys(countByCat);
+    const catCounts = catLabels.map(c => countByCat[c]);
+    const catAvgPrices = catLabels.map(c => sumByCat[c] / countByCat[c]);
+
+    // 2) Распределение по ценовым диапазонам
+    const bins = [
+        { label: "до 10 000", min: 0, max: 10000 },
+        { label: "10 000–30 000", min: 10000, max: 30000 },
+        { label: "30 000–60 000", min: 30000, max: 60000 },
+        { label: "60 000+", min: 60000, max: Infinity },
+    ];
+    const binCounts = bins.map(() => 0);
+
+    products.forEach(p => {
+        const price = Number(p.base_price);
+        bins.forEach((b, idx) => {
+            if (price >= b.min && price < b.max) {
+                binCounts[idx] += 1;
+            }
+        });
+    });
+
+    // уничтожаем старые графики, чтобы не наслаивались
+    destroyCharts();
+
+    // создаём новые графики
+    const ctx1 = document.getElementById("chartProductsPerCategory").getContext("2d");
+    chartPerCategory = new Chart(ctx1, {
+        type: "bar",
+        data: {
+            labels: catLabels,
+            datasets: [{
+                label: "Количество товаров",
+                data: catCounts
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            scales: {
+                x: {
+                    beginAtZero: true
+                }
+            }
+        }
+    });
+
+    const ctx2 = document.getElementById("chartAvgPricePerCategory").getContext("2d");
+    chartAvgPrice = new Chart(ctx2, {
+        type: "bar",
+        data: {
+            labels: catLabels,
+            datasets: [{
+                label: "Средняя цена",
+                data: catAvgPrices
+            }]
+        },
+        options: {
+            scales: {
+                y: {
+                    beginAtZero: true
+                }
+            }
+        }
+    });
+
+    const ctx3 = document.getElementById("chartPriceDistribution").getContext("2d");
+    chartPriceDist = new Chart(ctx3, {
+        type: "bar",
+        data: {
+            labels: bins.map(b => b.label),
+            datasets: [{
+                label: "Количество товаров",
+                data: binCounts
+            }]
+        },
+        options: {
+            scales: {
+                y: {
+                    beginAtZero: true
+                }
+            }
+        }
+    });
+}
+
+function destroyCharts() {
+    if (chartPerCategory) {
+        chartPerCategory.destroy();
+        chartPerCategory = null;
+    }
+    if (chartAvgPrice) {
+        chartAvgPrice.destroy();
+        chartAvgPrice = null;
+    }
+    if (chartPriceDist) {
+        chartPriceDist.destroy();
+        chartPriceDist = null;
+    }
+}
+
+// --------------- Инициализация -----------------
+
+(function init() {
+    const saved = localStorage.getItem("authToken");
+    if (saved) authToken = saved;
+    updateAuthUI();
+})();
+</script>
+
+</body>
+</html>
+
